@@ -11,6 +11,17 @@ and never `1.0.0` or `2.0.0`.
 
 ## [Unreleased]
 
+## [1.6] - 2026-12-11
+
+### Added
+
+- `check-type` and `check-not-type`, tests that a value does or does not
+  satisfy a signature, as in `(check-type 5 Natural+)` and
+  `(check-not-type 0 Natural+)`.  Together they test that a type accepts
+  the right values and rejects the wrong ones.  `check-expect` on a
+  function declared with the signature is no substitute: in DrRacket a
+  violation is only reported, so such a test still passes.
+
 ## [1.5] - 2026-12-01
 
 ### Changed
@@ -144,7 +155,8 @@ First public release.
 - A standalone teachpack, `sludges/dist/sludges.rkt`, that can be added in
   DrRacket without installing the package.
 
-[Unreleased]: https://github.com/atom-sw/sludges/compare/v1.5...HEAD
+[Unreleased]: https://github.com/atom-sw/sludges/compare/v1.6...HEAD
+[1.6]: https://github.com/atom-sw/sludges/compare/v1.5...v1.6
 [1.5]: https://github.com/atom-sw/sludges/compare/v1.4...v1.5
 [1.4]: https://github.com/atom-sw/sludges/compare/v1.3...v1.4
 [1.3]: https://github.com/atom-sw/sludges/releases/tag/v1.3

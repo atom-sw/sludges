@@ -179,7 +179,7 @@ In addition the predefined signatures available in the student languages
 (`Any`, `Boolean`, `Char`, `ConsOf`, `EmptyList`,
  `False`, `Integer`, `Natural`, `Number`,
  `Rational`, `Real`, `String`, `Symbol`, `True`)
-`slugs` also provides:
+`sludges` also provides:
 
 - `Posn` and `PosnOf` for instances of the struct `posn`.
 

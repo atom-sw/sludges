@@ -647,6 +647,50 @@ Available in: all student languages.
 }
 
 @; ========================================
+@section[#:tag "sludges-check-type"]{Testing Types}
+
+@defform[(check-type expression sig-form)]{
+
+A test that passes if the value of @racket[expression] satisfies the
+signature @racket[sig-form], and fails otherwise.
+
+@racketblock[
+(define-type Natural+ (one-of (enum 1) (Add1 Natural+)))
+
+(check-type 5 Natural+)  (code:comment "passes")
+(check-type 0 Natural+)  (code:comment "fails: Actual value 0 does not satisfy Natural+.")
+(check-type (list 1 2) (ListOf (integer-from-to 1 3)))  (code:comment "passes")
+]
+
+@racket[check-type] turns a signature violation into a test failure.
+Violations while evaluating @racket[expression] are reported as usual.
+
+Available in: all student languages.
+}
+
+@defform[(check-not-type expression sig-form)]{
+
+The converse of @racket[check-type]: a test that passes if the value of
+@racket[expression] does @italic{not} satisfy @racket[sig-form].
+
+@racketblock[
+(check-type 1 Natural+)
+(check-not-type 0 Natural+)
+(check-not-type 2.5 Natural+)
+(check-not-type 7 Natural+)  (code:comment "fails: Actual value 7 does not satisfy (not Natural+).")
+]
+
+@racket[check-not-type] requires a signature violation for the test to
+pass.  An error while evaluating @racket[expression] makes the test fail
+as usual.
+
+Combine @racket[check-type] and @racket[check-not-type] to test that a
+type definition accepts the right values and rejects the wrong ones.
+
+Available in: all student languages.
+}
+
+@; ========================================
 @section[#:tag "sludges-ignore-types"]{Switching Signature Checks Off}
 
 Checking a value against its signature can introduce significant overhead.

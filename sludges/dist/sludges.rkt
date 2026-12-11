@@ -24,6 +24,7 @@
                   make-exn:fail:contract:signature)
          (only-in test-engine/racket-tests
                   [check-error native-check-error])
+         (only-in test-engine/syntax execute-test check-expect-maker)
          ;; All three define-struct variants, for language-appropriate delegation.
          ;; beginner:     first-order? #t, setters? #f  (BSL, BSL+)
          ;; intermediate: first-order? #f, setters? #f  (ISL, ISL+)
@@ -46,7 +47,9 @@
                              signature-violation-blame-srcloc
                              current-test-object
                              test-object-signature-violations
-                             set-test-object-signature-violations!))
+                             set-test-object-signature-violations!
+                             satisfied-failed
+                             unexpected-error/check-*))
          (for-syntax racket/base
                      racket/list
                      racket/string
@@ -698,6 +701,75 @@
     [_ (datum->syntax stx (cons #'native-check-error (cdr (syntax-e stx)))
                       stx stx)]))
 
+
+
+;; # Tests of a value's type: check-type, check-not-type
+
+;; (check-type expression sig-form) passes when the value of expression
+;; satisfies the signature, and fails otherwise, in DrRacket too.  An
+;; identity function declared with the signature does not do this: in the
+;; teaching languages a violation is only logged, so a check-expect on it
+;; still passes.  (check-not-type expression sig-form) is the converse,
+;; for tests that a type does not accept everything.
+;;
+;; satisfies-signature? catches the violation itself, so it is neither
+;; logged nor counted for deduplication.  Violations while evaluating
+;; expression are logged as usual, and an error fails either test: in
+;; particular, check-not-type does not take a crash for a value outside
+;; the type.  sig-form goes through expand-interval-forms, like the
+;; signatures of `:`.
+;;
+;; check-expect-maker is the test engine's shared expansion of check-*
+;; forms.  The checkers have the same shape as check-satisfied's, so the
+;; stepper hint of check-satisfied fits.  The test engine has no message
+;; for "satisfies, but should not", so check-not-type reports a failure as
+;; not satisfying "(not Sig)".
+(define-for-syntax (expand-type-check stx who checker)
+  (unless (memq (syntax-local-context) '(module top-level module-begin))
+    (raise-syntax-error who "found a test that is not at the top level" stx))
+  (syntax-case stx ()
+    [(_ test sig)
+     (with-syntax ([sig* (expand-interval-forms #'sig #'sig)]
+                   [name (format "~s" (syntax->datum #'sig))])
+       (check-expect-maker stx checker #'test
+                           (list #'(signature sig*) #'name)
+                           'comes-from-check-satisfied))]
+    [_ (raise-syntax-error
+        who
+        (format "expected an expression and a signature, as in (~a (f 1) Number)" who)
+        stx)]))
+
+(define-syntax (check-type stx)
+  (expand-type-check stx 'check-type #'do-check-type))
+
+(define-syntax (check-not-type stx)
+  (expand-type-check stx 'check-not-type #'do-check-not-type))
+
+;; Like DeinProgramm's signature->predicate, which it does not export.
+(define (satisfies-signature? sig v)
+  (let/ec exit
+    (call-with-signature-violation-proc
+     (lambda (obj sig message blame) (exit #f))
+     (lambda () (apply-signature sig v) #t))))
+
+;; Run a check-type (want? is #t) or check-not-type (want? is #f) test.
+(define (run-type-check who want? test sig name src)
+  (execute-test
+   src
+   (lambda ()
+     (let ([actual (test)])
+       (if (eq? want? (satisfies-signature? sig actual))
+           #t
+           (te:satisfied-failed src actual
+                                (if want? name (format "(not ~a)" name))))))
+   (lambda (exn)
+     (te:unexpected-error/check-* src name exn (exn-message exn) who))))
+
+(define (do-check-type test sig name src)
+  (run-type-check 'check-type #t test sig name src))
+
+(define (do-check-not-type test sig name src)
+  (run-type-check 'check-not-type #f test sig name src))
 
 
 ;; # Switching Signature Checks Off: ignore-types, ignore-all-types
@@ -1994,6 +2066,8 @@
           define-struct/typed
           define-struct
           check-error
+          check-type
+          check-not-type
           ignore-types
           ignore-all-types
           integer-from-to
