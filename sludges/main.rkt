@@ -29,6 +29,7 @@
                    beginner-define-struct
                    intermediate-define-struct
                    advanced-define-struct
+                   beginner-app intermediate-app advanced-app
                    signature ListOf Any False ConsOf)
          (only-in lang/private/set-result set!-result)
          (only-in errortrace/marks-to-context
@@ -52,7 +53,9 @@
                      (only-in lang/private/firstorder
                               first-order->higher-order)
                      (only-in lang/private/teachhelp
-                              make-first-order-function)))
+                              make-first-order-function)
+                     (only-in stepper/private/syntax-property
+                              stepper-syntax-property skipto/third)))
 
 
 
@@ -582,21 +585,21 @@
      (identifier? #'name)
      (let ([specs (syntax->list #'(field-spec ...))])
        (cond
-         ;; All bare identifiers → untyped, delegate to native define-struct
+         ;; All bare identifiers → untyped, delegate to native define-struct.
+         ;; Expand it here, so that the stepper shows the student's form
+         ;; rather than ours (see show-in-stepper-as).
          [(andmap identifier? specs)
-          (cond
-            [(bsl-context? stx)
-             (datum->syntax stx
-                            (syntax-e #'(beginner-define-struct name (field-spec ...)))
-                            stx stx)]
-            [(asl-context? stx)
-             (datum->syntax stx
-                            (syntax-e #'(advanced-define-struct name (field-spec ...)))
-                            stx stx)]
-            [else
-             (datum->syntax stx
-                            (syntax-e #'(intermediate-define-struct name (field-spec ...)))
-                            stx stx)])]
+          (let ([native-ds (cond
+                             [(bsl-context? stx) #'beginner-define-struct]
+                             [(asl-context? stx) #'advanced-define-struct]
+                             [else #'intermediate-define-struct])])
+            (show-in-stepper-as
+             (local-expand (datum->syntax stx
+                                          (list* native-ds #'name #'((field-spec ...)))
+                                          stx stx)
+                           (syntax-local-context)
+                           (list #'begin #'define-values #'define-syntaxes))
+             stx))]
          ;; All two-element lists with identifier first → typed
          [(andmap (lambda (spec)
                     (syntax-case spec ()
@@ -766,6 +769,165 @@
 
 (define (do-check-not-type test sig name src)
   (run-type-check 'check-not-type #f test sig name src))
+
+
+;; # Tests of non-termination: check-nonterminating
+
+;; (check-nonterminating expression [bound]) passes when evaluating
+;; expression makes more than bound function applications, and fails when
+;; it finishes first, with a value or an error.  It cannot decide
+;; termination: it takes a computation that is still running after bound
+;; applications for one that does not terminate.
+;;
+;; Available from ISL up.  In BSL and BSL+, user-defined functions and
+;; primitives are macros (first-order wrappers), so their applications
+;; never go through #%app and cannot be counted this way.
+;;
+;; ## Counting applications: our #%app
+;;
+;; The unit is the function application written in the student's code:
+;; every (f x ...) evaluated there, of a user-defined function or of a
+;; primitive alike.  Applications inside library code, such as map calling
+;; its argument, are not counted, but a loop in a student program always
+;; recurs through some application in its own code.  The count is
+;; deterministic, unlike a time limit, and it also stops loops in tail
+;; position, which a memory limit would never stop.
+;;
+;; sludges provides #%app, which shadows the student language's.  It
+;; expands (f x ...) into
+;; (let-values ([(ignored) (fuel-tick!)]) (<student-app> f x ...)),
+;; where <student-app> is the language's own application form, so the
+;; language still checks the application and reports its usual errors.
+;; The call stays in tail position.  Outside a student language, such as in
+;; a #lang racket/base module that requires sludges, it delegates to
+;; racket/base's #%app.
+;;
+;; fuel is #f unless a check-nonterminating is running, so outside one
+;; every application costs one test of a variable.  During one, it is the
+;; number of applications left; at zero, fuel-tick! raises fuel-exhausted.
+;; That is not an exn, so neither the test engine's handlers nor library
+;; code catch it, and raising it unwinds a deep recursion at once.
+;;
+;; The stepper skips to the application, past the tick.  The wrapper is a
+;; let-values rather than a begin, because a begin splices: a student
+;; module would split a top-level one into two forms, and in a lambda body
+;; it splices when DrRacket expands the module a second time before
+;; stepping.  The stepper then fails to recognize the wrapper that prints
+;; the value of a top-level expression, whose lambda must have one body,
+;; and stops with "context expected one value, given '()".
+
+(define fuel #f)
+
+(struct fuel-exhausted ())
+
+;; A computation may make exactly bound applications; the next one stops it.
+(define (consume-fuel!)
+  (set! fuel (- fuel 1))
+  (when (< fuel 0)
+    (raise (fuel-exhausted) #t)))
+
+;; The stepper must not look inside the tick: its cond handling misreads
+;; the (if _ (let-values () _) _) that when expands into, and fails in
+;; DrRacket with "syntax-e: expects a syntax".  So the tick is a plain if,
+;; and is marked to be skipped, like teach.rkt's own scaffolding.
+(define-syntax (fuel-tick! stx)
+  (stepper-syntax-property #'(if fuel (consume-fuel!) (void))
+                           'stepper-skip-completely #t))
+
+(define-syntax (sludges-app stx)
+  (syntax-case stx ()
+    [(_ . rest)
+     (let ([counted
+            (lambda (app-id)
+              (let ([app (datum->syntax stx (cons app-id #'rest) stx stx)])
+                (stepper-syntax-property
+                 (quasisyntax/loc stx
+                   (let-values ([(ignored) (fuel-tick!)]) #,app))
+                 'stepper-skipto skipto/third)))])
+       (case (student-module-begin stx)
+         ;; BSL and BSL+ apply user functions and primitives as macros,
+         ;; which never reach #%app, so counting is pointless there and
+         ;; check-nonterminating is not available: hand over unchanged.
+         [(beginner-module-begin beginner-abbr-module-begin)
+          (datum->syntax stx (cons #'beginner-app #'rest) stx stx)]
+         [(intermediate-module-begin) (counted #'intermediate-app)]
+         [(intermediate-lambda-module-begin advanced-module-begin)
+          (counted #'advanced-app)]
+         [else (counted (datum->syntax rb-anchor '#%app))]))]))
+
+(define-for-syntax rb-anchor (quote-syntax here))
+
+;; The default bound, in applications.  Tests of non-termination are
+;; usually short, so it is strict; a test can pass a bigger one.  The bound
+;; must run out before DrRacket's memory limit (128 MB by default) stops a
+;; recursion that is not in tail position, the worst case for memory.
+;; Measured in ISL+ with errortrace on and a 128 MB custodian, on
+;; (define (deep n) (+ 1 (deep (- n 1)))), three applications per call:
+;;
+;;   bound    untyped          with (: deep (Number -> Number))
+;;   10^5     35 ms            70 ms
+;;   10^6     140 ms           880 ms
+;;   3*10^6   490 ms           out of memory
+;;   10^7     out of memory
+;;
+;; So 10^5 leaves a wide margin, also for heavier signatures.  The price of
+;; a smaller bound: a computation that terminates, but only after more
+;; applications than the bound, passes as non-terminating.
+(define default-nontermination-bound 100000)
+
+;; ## The test form
+;;
+;; Expanded and run like check-type, through check-expect-maker and
+;; execute-test.  The test engine has no message for "terminated, but
+;; should not have", so a value is reported as not satisfying
+;; "nontermination: the evaluation finished within N function calls".  The
+;; explanation after the colon is there because "does not satisfy
+;; nonterminating within N function calls" alone reads as the opposite.
+(define-syntax (check-nonterminating stx)
+  ;; In BSL and BSL+, behave like a name the language does not have.
+  (when (bsl-context? stx)
+    (raise-syntax-error #f "this function is not defined"
+                        (syntax-case stx () [(id . _) #'id] [id #'id])))
+  (unless (memq (syntax-local-context) '(module top-level module-begin))
+    (raise-syntax-error 'check-nonterminating
+                        "found a test that is not at the top level" stx))
+  (syntax-case stx ()
+    [(_ test)
+     (check-expect-maker stx #'do-check-nonterminating #'test
+                         (list #'default-nontermination-bound)
+                         'comes-from-check-satisfied)]
+    [(_ test bound)
+     (check-expect-maker stx #'do-check-nonterminating #'test
+                         (list #'bound)
+                         'comes-from-check-satisfied)]
+    [_ (raise-syntax-error
+        'check-nonterminating
+        "expected an expression and an optional bound, as in (check-nonterminating (f 0)) or (check-nonterminating (f 0) 1000)"
+        stx)]))
+
+(define (do-check-nonterminating test bound src)
+  (unless (exact-positive-integer? bound)
+    (error 'check-nonterminating
+           "expected a positive integer as the bound, given ~e" bound))
+  (execute-test
+   src
+   (lambda ()
+     (let ([outcome
+            (let/ec exit
+              (with-handlers ([fuel-exhausted? (lambda (e) (exit e))])
+                (dynamic-wind
+                 (lambda () (set! fuel bound))
+                 test
+                 (lambda () (set! fuel #f)))))])
+       (if (fuel-exhausted? outcome)
+           #t
+           (te:satisfied-failed
+            src outcome
+            (format "nontermination: the evaluation finished within ~a function calls"
+                    bound)))))
+   (lambda (exn)
+     (te:unexpected-error/check-* src bound exn (exn-message exn)
+                                  'check-nonterminating))))
 
 
 ;; # Switching Signature Checks Off: ignore-types, ignore-all-types
@@ -1069,15 +1231,22 @@
 
   ;; ## Language detection
 
-  ;; Detect BSL/BSL+ context: check whether #%app in stx's lexical context
-  ;; resolves to beginner-app from lang/private/teach.
-  ;; We check via identifier-binding on (datum->syntax stx '#%app): in BSL/BSL+,
-  ;; #%app is renamed from beginner-app, whose internal name is 'beginner-app'.
-  ;; In ISL/ISL+/ASL, #%app is intermediate-app or similar.
+  ;; The student language of stx's lexical context, named by the internal
+  ;; name of its #%module-begin in lang/private/teach-module-begin:
+  ;; beginner-module-begin (BSL), beginner-abbr-module-begin (BSL+),
+  ;; intermediate-module-begin (ISL), intermediate-lambda-module-begin
+  ;; (ISL+) or advanced-module-begin (ASL).  #f outside a student language.
+  ;; #%module-begin is the one binding that tells all five apart and that
+  ;; sludges does not shadow: #%app, which once served here, is now ours.
+  (define (student-module-begin stx)
+    (let ([binding (identifier-binding (datum->syntax stx '#%module-begin))])
+      (and (list? binding) (cadr binding))))
+
+  ;; Detect BSL/BSL+ context.
   (define (bsl-context? stx)
-    (let ([binding (identifier-binding (datum->syntax stx '#%app))])
-      (and (list? binding)
-           (eq? 'beginner-app (cadr binding)))))
+    (and (memq (student-module-begin stx)
+               '(beginner-module-begin beginner-abbr-module-begin))
+         #t))
 
   ;; Detect ASL context: check whether lambda in stx's lexical context
   ;; resolves to advanced-lambda.  ISL+ has intermediate-lambda instead.
@@ -1777,9 +1946,14 @@
                            [num-fields-val num-fields]
                            [(proc-name-sym-val ...) proc-name-syms]
                            [wrap-procs wrap-procs-id])
+               ;; syntax-e, because datum->syntax returns a syntax object
+               ;; unchanged: given the list inside, it copies the
+               ;; properties of the original define-values, among them
+               ;; the stepper's stepper-black-box-expr.
                (define rewritten-dv
                  (datum->syntax
                   expanded
+                  (syntax-e
                   #`(define-values (id0 id1 tmp-id ... new-proc-id ...)
                       (call-with-values
                        (lambda () body)
@@ -1799,7 +1973,7 @@
                                               (list sig-expr ...)
                                               struct-sig
                                               num-fields-val
-                                              rest-vals))))))
+                                              rest-vals)))))))
                   expanded
                   expanded))
            (if first-order?
@@ -1849,9 +2023,30 @@
                                          #'define-syntaxes))])
       ;; Rewrite the expansion to replace Name with (NameOf Sig1 Sig2)
       ;; and, when in BSL/BSL+, add first-order wrappers for struct functions.
-      (rewrite-define-values expanded sig-name sig-of-name
-                             field-sigs-stx num-fields first-order?
-                             call-site-stx)))
+      (show-in-stepper-as
+       (rewrite-define-values expanded sig-name sig-of-name
+                              field-sigs-stx num-fields first-order?
+                              call-site-stx)
+       call-site-stx)))
+
+  ;; The student languages' define-struct marks the define-values it
+  ;; generates with stepper-black-box-expr: the stepper does not step into
+  ;; it, and displays the mark's value, the form define-struct was given,
+  ;; as the definition.  Here that form is the native one sludges passes
+  ;; on, such as (intermediate-define-struct p (a)), so point the mark at
+  ;; the student's form instead.
+  (define (show-in-stepper-as expanded user-stx)
+    (syntax-case expanded (begin define-values)
+      [(begin form ...)
+       (datum->syntax expanded
+                      (cons (car (syntax-e expanded))
+                            (map (lambda (f) (show-in-stepper-as f user-stx))
+                                 (syntax->list #'(form ...))))
+                      expanded expanded)]
+      [(define-values . _)
+       (stepper-syntax-property expanded 'stepper-black-box-expr)
+       (stepper-syntax-property expanded 'stepper-black-box-expr user-stx)]
+      [_ expanded]))
 
   ) ;; end begin-for-syntax
 
@@ -2039,7 +2234,7 @@
 
 ;; # Module exports
 
-(provide (rename-out [sludges: :])
+(provide (rename-out [sludges: :] [sludges-app #%app])
          one-of
          define-type
          define-type-constructor
@@ -2064,6 +2259,7 @@
           check-error
           check-type
           check-not-type
+          check-nonterminating
           ignore-types
           ignore-all-types
           integer-from-to

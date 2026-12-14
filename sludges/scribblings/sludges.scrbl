@@ -1,7 +1,7 @@
 #lang scribble/manual
 
 @(require (for-label sludges
-                     (except-in racket/base define-struct)))
+                     (except-in racket/base define-struct #%app)))
 
 @; Cross-references to Signatures sections in the HtDP student language docs.
 @(define htdp-langs-doc '(lib "scribblings/htdp-langs/htdp-langs.scrbl"))
@@ -688,6 +688,44 @@ Combine @racket[check-type] and @racket[check-not-type] to test that a
 type definition accepts the right values and rejects the wrong ones.
 
 Available in: all student languages.
+}
+
+@; ========================================
+@section[#:tag "sludges-check-nonterminating"]{Testing Non-Termination}
+
+@defform*[((check-nonterminating expression)
+           (check-nonterminating expression bound))]{
+
+A test that passes if evaluating @racket[expression] does not finish
+within @racket[bound] function calls, and fails if it finishes first.
+@racket[bound] must be a positive integer; it is 100000 if omitted.
+
+@racketblock[
+(define (fact n) (if (= n 0) 1 (* n (fact (- n 1)))))
+
+(check-nonterminating (fact -1))    (code:comment "passes")
+(check-nonterminating (fact 5))     (code:comment "fails: (fact 5) finishes, with value 120")
+(check-nonterminating (fact 5) 21)  (code:comment "passes: (fact 5) needs 22 calls")
+]
+
+Use it to test the inputs on which a function does not terminate.  A
+@racket[check-expect] on them would never finish, and would hang the
+whole program.
+
+The function calls counted are those written in the program and
+evaluated: calls of the program's own functions and of primitives.
+@racket[(fact 5)], for example, makes 22 calls.
+Calls made inside library functions, such as @racket[map] calling its
+function argument, are not counted.
+
+The test cannot tell a computation that never finishes from one that
+finishes after more than @racket[bound] calls: both pass.  The default
+suits short tests; pass a bigger @racket[bound] for a computation that
+needs more calls to finish.  An error while evaluating
+@racket[expression] makes the test fail as usual.
+
+Available in: ISL, ISL+ and ASL.  In BSL and BSL+, functions are applied
+in a way that the calls cannot be counted.
 }
 
 @; ========================================

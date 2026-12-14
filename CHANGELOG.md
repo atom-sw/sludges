@@ -11,6 +11,23 @@ and never `1.0.0` or `2.0.0`.
 
 ## [Unreleased]
 
+## [1.7] - 2026-12-14
+
+### Added
+
+- `check-nonterminating`, a test that an expression does not finish within
+  a bound of function calls, 100000 by default, as in
+  `(check-nonterminating (fact -1))`.  A `check-expect` on such an
+  expression would hang the program.  Available from ISL up.
+
+### Fixed
+
+- The stepper stopped with "recon-source: no matching clause for syntax"
+  at a `define-struct` with field types.  It now steps over every
+  `define-struct` as over a native one, and displays it as written:
+  previously, a `define-struct` without types was shown as, for example,
+  `(intermediate-define-struct p (a))`.
+
 ## [1.6] - 2026-12-11
 
 ### Added
@@ -155,7 +172,8 @@ First public release.
 - A standalone teachpack, `sludges/dist/sludges.rkt`, that can be added in
   DrRacket without installing the package.
 
-[Unreleased]: https://github.com/atom-sw/sludges/compare/v1.6...HEAD
+[Unreleased]: https://github.com/atom-sw/sludges/compare/v1.7...HEAD
+[1.7]: https://github.com/atom-sw/sludges/compare/v1.6...v1.7
 [1.6]: https://github.com/atom-sw/sludges/compare/v1.5...v1.6
 [1.5]: https://github.com/atom-sw/sludges/compare/v1.4...v1.5
 [1.4]: https://github.com/atom-sw/sludges/compare/v1.3...v1.4
